@@ -42,7 +42,7 @@ def clean_data(data):
                         # Convert timedelta columns to total seconds
                         cleaned_data[column] = col_data.dt.total_seconds()
 
-                    elif np.issubdtype(col_data.dtype, np.number):
+                    elif pd.api.types.is_numeric_dtype(col_data):
                         # Convert numeric columns to float
                         cleaned_data[column] = pd.to_numeric(col_data, errors='coerce')
 

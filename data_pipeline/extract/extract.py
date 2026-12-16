@@ -1,4 +1,6 @@
+import io
 import os
+import zipfile
 import pandas as pd
 import yaml
 from logs.Log_config import setup_logging
@@ -65,6 +67,59 @@ def clean_fly_hours(value):
         else:
             value = pd.to_numeric(value, errors='coerce')  # Convert to float if possible
     return value
+
+_DATA_VALIDATION_XML = re.compile(
+    rb"<(?:x:)?dataValidations\b[^>]*?/>|<(?:x:)?dataValidations\b[^>]*>.*?</(?:x:)?dataValidations>",
+    re.S,
+)
+
+def _copy_without_data_validation(file_path):
+    """
+    Return an in-memory copy of an Excel workbook with the data-validation (dropdown) blocks
+    removed from its sheets. Those blocks hold no cell values, but some workbooks have
+    malformed ones that make openpyxl fail while parsing the sheet.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(file_path) as src, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/") and item.filename.endswith(".xml"):
+                data = _DATA_VALIDATION_XML.sub(b"", data)
+            out.writestr(item, data)
+    buffer.seek(0)
+    return buffer
+
+def read_excel_sheet(file_path, sheet_name, engine):
+    """
+    Read one sheet into a DataFrame. If openpyxl fails on malformed data-validation XML
+    (seen in some .xlsm files), read again from a copy with those blocks removed.
+    """
+    try:
+        return pd.read_excel(file_path, sheet_name=sheet_name, engine=engine)
+    except TypeError:
+        if engine != "openpyxl":
+            raise
+        return pd.read_excel(_copy_without_data_validation(file_path), sheet_name=sheet_name, engine=engine)
+
+EXCEL_DATE_ORIGIN = pd.Timestamp('1899-12-30')
+
+def to_utc_datetime(series):
+    """
+    Convert a column of dates to timezone-aware UTC datetimes.
+    Handles real dates, text dates, and Excel date numbers (days since 1899-12-30).
+    Blank or unreadable values become NaT (stored as null).
+    """
+    is_number = series.map(
+        lambda x: isinstance(x, (int, float, np.integer, np.floating))
+        and not isinstance(x, bool) and not pd.isna(x)
+    ).astype(bool)
+
+    dates = pd.to_datetime(series.where(~is_number), errors='coerce')
+    if is_number.any():
+        serials = pd.to_numeric(series[is_number], errors='coerce')
+        dates = dates.copy()
+        dates[is_number] = EXCEL_DATE_ORIGIN + pd.to_timedelta(serials, unit='D')
+    return dates.dt.tz_localize('UTC')
 
 def get_best_match(target, candidates):
     """
@@ -171,12 +226,8 @@ def get_processed_files(files_to_process, error_message=""):
 
 
 
-                # First, read the Excel file using ExcelFile to inspect sheets
-                excel_file = pd.ExcelFile(file_path, engine=engine)
-                #print(f"sheet names: {excel_file.sheet_names}")
-
-                # Then, read the specific sheet into a DataFrame
-                df = pd.read_excel(excel_file, sheet_name=sheet_name)
+                # Read the specific sheet into a DataFrame
+                df = read_excel_sheet(file_path, sheet_name, engine)
 
                 #print(f"df.shape: {df.shape}")
                 #print(f"df.columns: {df.columns}")
@@ -454,17 +505,10 @@ def get_processed_files(files_to_process, error_message=""):
                     missing_columns = [col for col in expected_columns if col not in df.columns]
                     
                     # Handle datetime columns
-                    datetime_cols = [  'actual_start_date','actual_end_date']
+                    datetime_cols = ['planned_start_date', 'planned_end_date', 'actual_start_date', 'actual_end_date']
                     for col in datetime_cols:
                         if col in df.columns:
-                            # Convert to datetime with error handling
-                            df[col] = pd.to_datetime(df[col], errors='coerce')
-                            # Only localize non-NaT values to avoid TypeError
-                            mask = ~df[col].isna()
-                            if mask.any():
-                                df.loc[mask, col] = df.loc[mask, col].dt.tz_localize('UTC')
-                            # Fill NaT values with a default timestamp (already timezone aware)
-                            df[col] = df[col].fillna(pd.Timestamp('0001-01-01T00:00:00.000', tz='UTC'))
+                            df[col] = to_utc_datetime(df[col])
 
                     # Define string columns
                     string_cols = [
@@ -551,15 +595,8 @@ def get_processed_files(files_to_process, error_message=""):
                     datetime_cols = ['planned_start_date','planned_end_date',  'actual_start_date','actual_end_date']
                     for col in datetime_cols:
                         if col in df.columns:
-                            # Convert to datetime with error handling
-                            df[col] = pd.to_datetime(df[col], errors='coerce')
-                            # Only localize non-NaT values to avoid TypeError
-                            mask = ~df[col].isna()
-                            if mask.any():
-                                df.loc[mask, col] = df.loc[mask, col].dt.tz_localize('UTC')
-                            # Fill NaT values with a default timestamp (already timezone aware)
-                            df[col] = df[col].fillna(pd.Timestamp('0001-01-01T00:00:00.000', tz='UTC'))
-                            
+                            df[col] = to_utc_datetime(df[col])
+
                     string_cols = ['', 'rt_mode_flag', 'delete_flag', 'task_type', 'log_item_number',
                     'ata_number', 'task_description', 'corrective_action',
                     'discrepancy_number', 'action_taken', 'task_status',
@@ -678,6 +715,9 @@ def get_processed_files(files_to_process, error_message=""):
                 return "mlttable"
             elif "aircraft" in filename_lower:
                 return "aircraft_details"
+            elif re.search(r"HMV\d{2}-\d{6}-\d{4}", filename, re.IGNORECASE):
+                # Pricing files named by package, e.g. "8Q-IAX  HMV26-000193-1026.xlsx"
+                return "material"
             else:
                 print(f"⚠️ Skipping file {filename}: does not match any expected keywords.")
                 return None

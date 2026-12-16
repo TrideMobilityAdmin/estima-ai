@@ -451,6 +451,9 @@ async def main():
         # Find all relevant files and check if they need processing
         for root, _, files in os.walk(data_path):
             for file in files:
+                # Skip Excel lock files (created while a workbook is open), e.g. "~$AIRCRAFT.xlsx"
+                if file.startswith("~$"):
+                    continue
                 #if any(file.startswith(prefix) for prefix in ["AIRCRAFT", "mltaskmlsec1", "mlttable", "mldpmlsec1", "Material"]):
                 file_path = os.path.join(root, file)
                 file_info = get_file_info(file_path)
