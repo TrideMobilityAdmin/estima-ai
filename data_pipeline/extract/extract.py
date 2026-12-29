@@ -452,7 +452,8 @@ def get_processed_files(files_to_process, error_message=""):
                     'issued_part_number', 'issued_serial_number', 'issued_lot_number',
                     
                     'part_description', 'requested_stock_status', 'material_request_number',
-                    'part_type', 'issued_stock_status', 'issue_number',  'package_number']
+                    'part_type', 'issued_stock_status', 'issue_number',  'package_number',
+                    'unit_of_measurement']
                     # Add missing columns with None values
                     
                     # Apply conversions
@@ -465,13 +466,13 @@ def get_processed_files(files_to_process, error_message=""):
                             df[col] = df[col].apply(lambda x: str(x) if x is not None else None)
 
                         
-                    numeric_convert = ['issued_quantity', 'used_quantity', 'unit_of_measurement',
+                    numeric_convert = ['issued_quantity', 'used_quantity',
                     'pending_return_quantity', 'returned_quantity_excess','material_cost',
                     'requested_quantity']
 
                     for col in numeric_convert:
                         df[col] = pd.to_numeric(df[col], errors='coerce')
-                        
+
                     for col in missing_columns:
                         df[col] = None
 
@@ -479,7 +480,7 @@ def get_processed_files(files_to_process, error_message=""):
                     df = df[expected_columns]
                     df["file_path"] = file_path
                     df = df.where(pd.notnull(df), None)
-                    
+
                 elif sheet_name == 'mltaskmlsec1':
                     df.columns = df.iloc[0].astype(str).str.strip()
                     df = df[1:].reset_index(drop=True)
