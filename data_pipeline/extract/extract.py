@@ -372,6 +372,21 @@ def predict_column_mappings(df, expected_mappings):
     return dynamic_mappings
 
 # Step 2: File Processing and Data Extraction
+def promote_task_header(df, marker_columns):
+    """
+    Task sheets come in two layouts:
+      - Title row above the real header (row 1 = title, row 2 = header): the pandas
+        header is the title, so the real header is the first data row and must be promoted.
+      - Header already on row 1: a marker column is already in df.columns, so leave it alone.
+    """
+    current_columns = [str(c).strip() for c in df.columns]
+    if any(marker in current_columns for marker in marker_columns):
+        return df
+    df = df.copy()
+    df.columns = df.iloc[0].astype(str).str.strip()
+    return df[1:].reset_index(drop=True)
+
+
 def get_processed_files(files_to_process, error_message=""):
     """
     Extract and combine data from Excel files into dataframes.
@@ -582,8 +597,7 @@ def get_processed_files(files_to_process, error_message=""):
                     df = df.where(pd.notnull(df), None)
                     
                 elif sheet_name == 'mlttable':
-                    df.columns = df.iloc[0].astype(str).str.strip()
-                    df = df[1:].reset_index(drop=True)
+                    df = promote_task_header(df, ["Task #"])
 
                     df = df.loc[:, ~df.columns.duplicated()].copy()
                     task_parts_columns_mappings = config["task_parts_columns_mappings"]
@@ -613,7 +627,8 @@ def get_processed_files(files_to_process, error_message=""):
                     'issued_part_number', 'issued_serial_number', 'issued_lot_number',
                     
                     'part_description', 'requested_stock_status', 'material_request_number',
-                    'part_type', 'issued_stock_status', 'issue_number',  'package_number']
+                    'part_type', 'issued_stock_status', 'issue_number',  'package_number',
+                    'unit_of_measurement']
                     # Add missing columns with None values
                     
                     # Apply conversions
@@ -626,7 +641,7 @@ def get_processed_files(files_to_process, error_message=""):
                             df[col] = df[col].apply(lambda x: str(x) if x is not None else None)
 
                         
-                    numeric_convert = ['issued_quantity', 'used_quantity', 'unit_of_measurement',
+                    numeric_convert = ['issued_quantity', 'used_quantity',
                     'pending_return_quantity', 'returned_quantity_excess','material_cost',
                     'requested_quantity']
 
@@ -642,8 +657,7 @@ def get_processed_files(files_to_process, error_message=""):
                     df = df.where(pd.notnull(df), None)
                     
                 elif sheet_name == 'mltaskmlsec1':
-                    df.columns = df.iloc[0].astype(str).str.strip()
-                    df = df[1:].reset_index(drop=True)
+                    df = promote_task_header(df, ["Task #"])
                     df = df.loc[:, ~df.columns.duplicated()].copy()
                     task_description_columns = config["task_description_columns"]
                     task_description_columns_mappings = config["task_description_columns_mappings"]
@@ -727,9 +741,8 @@ def get_processed_files(files_to_process, error_message=""):
                     df = df.where(pd.notnull(df), None)
                 
                 elif sheet_name == 'mldpmlsec1':
-                    # Ensure first row is used as column names safely
-                    df.columns = df.iloc[0].astype(str).str.strip()
-                    df = df[1:].reset_index(drop=True)
+                    # Ensure the real header row is used as column names
+                    df = promote_task_header(df, ["Log Item #"])
                     df = df.loc[:, ~df.columns.duplicated()].copy()
 
                     sub_task_description_columns = config["sub_task_description_columns"]

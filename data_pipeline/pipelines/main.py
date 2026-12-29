@@ -441,7 +441,7 @@ async def main():
         #if not os.path.exists(data_path):
         #data_path = r"D:\Projects\gmr-mro\Data_Pipeline\Data"
         #data_path=config["excel_files"]["data_path"] 
-        data_path=r"D:\Projects\gmr-mro\test_data_pipeline\Data\Data\2025\INCREMENTAL DATA-3\2025"
+        data_path=r"D:\Projects\gmr-mro\test_data_pipeline\Data\Data\2025\2025\2026"
         
         # Prepare to track files that need updating (modified since last processed)
         files_to_process = set()
